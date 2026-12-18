@@ -429,6 +429,26 @@ async function fetchValidatedAudioStream(
       }
       const retryCt =
         typeof retry.headers['content-type'] === 'string' ? retry.headers['content-type'] : null;
+      if (isPlaylistContentTypeOrUrl(retryCt, safeUrl.toString())) {
+        const playlistText = await readStreamTextLimited(retry.stream);
+        const parsed = parsePlaylistText(playlistText, safeUrl.toString());
+        if (parsed?.kind === 'hls') {
+          if (allowHls) {
+            return {
+              finalUrl: safeUrl.toString(),
+              statusCode: 200,
+              contentType: 'application/vnd.apple.mpegurl',
+              stream: Readable.from([Buffer.from(playlistText, 'utf8')]),
+            };
+          }
+          throw new HlsDetectedError(safeUrl.toString());
+        }
+        if (parsed?.kind === 'redirect') {
+          currentUrl = parsed.url;
+          continue;
+        }
+        throw new Error('Empty or invalid radio playlist');
+      }
       if (!isAllowedAudioContentType(retryCt)) {
         retry.stream.destroy();
         throw new Error('Upstream response is not an audio stream');
@@ -561,6 +581,68 @@ export function createRadioProxyRouter(): RadioProxyBundle {
     }
   });
 
+  // Live station refresh lookup by Radio Browser stationuuid or exact station name
+  router.get('/radio-station', async (req, res) => {
+    const uuid = typeof req.query.uuid === 'string' ? req.query.uuid.trim() : '';
+    const name = typeof req.query.name === 'string' ? req.query.name.trim() : '';
+    const countrycode =
+      typeof req.query.countrycode === 'string' ? req.query.countrycode.trim().toUpperCase() : '';
+
+    if (!uuid && !name) {
+      res.status(400).json({ error: 'Missing uuid or name parameter' });
+      return;
+    }
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 8000);
+    req.on('close', () => {
+      clearTimeout(timeout);
+      controller.abort();
+    });
+
+    try {
+      let rows: unknown[] = [];
+      if (uuid && /^[a-z0-9-]{8,64}$/i.test(uuid) && !uuid.startsWith('uk-')) {
+        try {
+          const byUuid = await fetchRadioBrowserMirror(
+            `/json/stations/byuuid/${encodeURIComponent(uuid)}`,
+            controller.signal
+          );
+          if (Array.isArray(byUuid) && byUuid.length > 0) {
+            rows = byUuid;
+          }
+        } catch {
+          // Fall through to name search if UUID lookup failed or returned empty
+        }
+      }
+
+      if (rows.length === 0 && name) {
+        const sp = new URLSearchParams();
+        sp.set('name', name);
+        sp.set('limit', '12');
+        sp.set('order', 'clickcount');
+        sp.set('reverse', 'true');
+        sp.set('hidebroken', 'true');
+        if (countrycode && countrycode !== 'ALL' && countrycode !== 'INTL') {
+          sp.set('countrycode', countrycode);
+        }
+        const byName = await fetchRadioBrowserMirror(
+          `/json/stations/search?${sp.toString()}`,
+          controller.signal
+        );
+        if (Array.isArray(byName)) {
+          rows = byName;
+        }
+      }
+
+      clearTimeout(timeout);
+      res.status(200).json(rows);
+    } catch {
+      clearTimeout(timeout);
+      res.status(502).json({ error: 'Radio Browser station lookup unavailable' });
+    }
+  });
+
   // Same-origin CORS-enabled audio stream relay
   router.get('/radio-stream', async (req, res) => {
     const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
@@ -628,6 +710,11 @@ export function createRadioProxyRouter(): RadioProxyBundle {
 
     try {
       const upstream = await fetchValidatedAudioStream(rawUrl, controller.signal, false, true);
+      if (controller.signal.aborted || res.writableEnded) {
+        upstream.stream.destroy();
+        cleanup();
+        return;
+      }
       openedStream = upstream.stream;
       resetIdleTimer();
 
@@ -732,6 +819,11 @@ export function createRadioProxyRouter(): RadioProxyBundle {
 
     try {
       const upstream = await fetchValidatedAudioStream(rawUrl, controller.signal, true);
+      if (controller.signal.aborted || res.writableEnded) {
+        upstream.stream.destroy();
+        cleanup();
+        return;
+      }
       openedStream = upstream.stream;
       resetIdleTimer();
 

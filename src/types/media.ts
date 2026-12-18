@@ -389,6 +389,13 @@ export interface ListeningHistoryEntry {
   source: AudioSourceType;
   coverUrl: string;
   playedAt: string;
+  isLiveRadio?: boolean;
+  stationName?: string;
+  stationuuid?: string;
+  streamUrl?: string;
+  fallbackStreamUrls?: string[];
+  countryCode?: string;
+  bbcServiceId?: string;
 }
 
 export interface PersistedPlaybackState {

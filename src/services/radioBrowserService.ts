@@ -991,3 +991,138 @@ export function stationToTrack(
     countryCode: station.countrycode,
   };
 }
+
+function normalizeStationLookupName(value: string | undefined | null): string {
+  return (value || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+}
+
+export function findFeaturedStationMatch(params: {
+  stationuuid?: string;
+  name?: string;
+  bbcServiceId?: string;
+}): RadioStationWithQualities | null {
+  const cleanUuid = (params.stationuuid || '').trim();
+  const cleanName = normalizeStationLookupName(params.name);
+  const cleanBbc = (params.bbcServiceId || '').trim().toLowerCase();
+
+  for (const st of UK_FEATURED_STATIONS) {
+    if (cleanUuid && st.stationuuid === cleanUuid) return st;
+    if (cleanBbc && st.bbcServiceId?.toLowerCase() === cleanBbc) return st;
+    if (cleanName && normalizeStationLookupName(st.name) === cleanName) return st;
+  }
+  return null;
+}
+
+/**
+ * Fetches fresh live stream URLs and mirrors for a previously saved or played
+ * radio station from Radio Browser (via `/api/radio-station` with direct mirror
+ * failover) or UK featured station presets.
+ */
+export async function resolveFreshStationByUuidOrName(params: {
+  stationuuid?: string;
+  name?: string;
+  countryCode?: string;
+  bbcServiceId?: string;
+}): Promise<RadioStationWithQualities | null> {
+  const uuid = (params.stationuuid || '').trim();
+  const name = (params.name || '').trim();
+  const cc = (params.countryCode || '').trim().toUpperCase();
+
+  const featured = findFeaturedStationMatch({
+    stationuuid: uuid,
+    name,
+    bbcServiceId: params.bbcServiceId,
+  });
+  if (featured) {
+    return featured;
+  }
+
+  if (!uuid && !name) {
+    return null;
+  }
+
+  const pickBestMatch = (rawList: RawRadioBrowserStation[]): RadioStationWithQualities | null => {
+    if (!Array.isArray(rawList) || rawList.length === 0) return null;
+    const grouped = groupRawStations(rawList, cc || 'GB');
+    if (grouped.length === 0) return null;
+    if (uuid) {
+      const exactUuid = grouped.find((s) => s.stationuuid === uuid);
+      if (exactUuid) return exactUuid;
+    }
+    if (name) {
+      const normName = normalizeStationLookupName(name);
+      const exactName = grouped.find((s) => normalizeStationLookupName(s.name) === normName);
+      if (exactName) return exactName;
+      const ranked = [...grouped].sort(
+        (a, b) => scoreStationRelevance(b, name, cc || 'ALL') - scoreStationRelevance(a, name, cc || 'ALL')
+      );
+      return ranked[0] ?? null;
+    }
+    return grouped[0] ?? null;
+  };
+
+  // 1. Server lookup relay (`/api/radio-station`)
+  try {
+    const qs = new URLSearchParams();
+    if (uuid) qs.set('uuid', uuid);
+    if (name) qs.set('name', name);
+    if (cc && cc !== 'ALL' && cc !== 'INTL') qs.set('countrycode', cc);
+    const res = await fetch(`/api/radio-station?${qs.toString()}`, {
+      headers: { Accept: 'application/json' },
+    });
+    if (res.ok) {
+      const rows = (await res.json()) as RawRadioBrowserStation[];
+      const matched = pickBestMatch(rows);
+      if (matched) return matched;
+    }
+  } catch {
+    // Fall through to direct mirror failover
+  }
+
+  // 2. Direct multi-mirror failover
+  for (const mirror of CLIENT_RADIO_MIRRORS) {
+    if (uuid && /^[a-z0-9-]{8,64}$/i.test(uuid) && !uuid.startsWith('uk-')) {
+      try {
+        const res = await fetch(`${mirror}/json/stations/byuuid/${encodeURIComponent(uuid)}`, {
+          headers: { Accept: 'application/json' },
+        });
+        if (res.ok) {
+          const rows = (await res.json()) as RawRadioBrowserStation[];
+          const matched = pickBestMatch(rows);
+          if (matched) return matched;
+        }
+      } catch {
+        // Try name search on this or next mirror
+      }
+    }
+
+    if (name) {
+      try {
+        const sp = new URLSearchParams();
+        sp.set('name', name);
+        sp.set('limit', '12');
+        sp.set('order', 'clickcount');
+        sp.set('reverse', 'true');
+        sp.set('hidebroken', 'true');
+        if (cc && cc !== 'ALL' && cc !== 'INTL') {
+          sp.set('countrycode', cc);
+        }
+        const res = await fetch(`${mirror}/json/stations/search?${sp.toString()}`, {
+          headers: { Accept: 'application/json' },
+        });
+        if (res.ok) {
+          const rows = (await res.json()) as RawRadioBrowserStation[];
+          const matched = pickBestMatch(rows);
+          if (matched) return matched;
+        }
+      } catch {
+        // Try next mirror
+      }
+    }
+  }
+
+  return null;
+}

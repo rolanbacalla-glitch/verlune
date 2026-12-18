@@ -1,10 +1,26 @@
 import type HlsType from 'hls.js';
 import { connectionStatusStore } from '../services/connectionStatusStore';
 import { debugLogger, sanitizeUrlForLog } from '../services/debugLogger';
-import type { Track } from '../types/media';
+import type { QualityOption, RadioStation, Track } from '../types/media';
 import type { PlaybackAdapter, PlaybackCallbacks } from './PlaybackAdapter';
 
 type FallbackStep = 'proxy' | 'hls-proxy' | 'hls-direct' | 'direct-cors' | 'direct-nocors';
+
+export interface RadioRefreshedStreamData {
+  streamUrl: string;
+  fallbackUrls?: string[];
+  availableQualities?: QualityOption[];
+  radioStation?: RadioStation;
+}
+
+export type RadioCandidateRefresher = (
+  track: Track
+) => Promise<RadioRefreshedStreamData | null>;
+
+type ProxyProbeResult =
+  | { kind: 'hls'; resolvedUrl: string }
+  | { kind: 'audio' }
+  | { kind: 'unknown' };
 
 function isNotAllowedError(err: unknown): boolean {
   return Boolean(
@@ -172,6 +188,8 @@ export class RadioAdapter implements PlaybackAdapter {
   private proxyUnavailable = false;
   private activeFallbackSeq = -1;
   private activeFallbackPromise: Promise<void> | null = null;
+  private candidateRefresher: RadioCandidateRefresher | null = null;
+  private hasAttemptedCandidateRefreshForSeq = false;
 
   // Mobile network-handoff & walking dropout resilience state
   private userWantsPlaying = false;
@@ -347,7 +365,8 @@ export class RadioAdapter implements PlaybackAdapter {
         this.loadSequence !== expectedSeq ||
         !this.userWantsPlaying ||
         !this.currentTrack ||
-        this.isSoftReconnecting
+        this.isSoftReconnecting ||
+        this.activeFallbackPromise
       ) {
         return;
       }
@@ -375,14 +394,25 @@ export class RadioAdapter implements PlaybackAdapter {
           return;
         }
         this.startupStuckCheckCount += 1;
-        // ~7s with zero decoded audio frames after play() -> automatically advance relay instead of silent UI
-        if (this.startupStuckCheckCount >= 2) {
+        // Allow ~14s when browser/HLS is actively loading upstream redirects or manifests;
+        // fail faster (~7s) when the element has already dropped to idle/empty.
+        const loadingState =
+          typeof HTMLMediaElement !== 'undefined' ? HTMLMediaElement.NETWORK_LOADING : 2;
+        const activelyLoading =
+          el.networkState === loadingState || Boolean(this.hlsInstance);
+        const startupCheckLimit = activelyLoading ? 4 : 2;
+        if (this.startupStuckCheckCount >= startupCheckLimit) {
           this.startupStuckCheckCount = 0;
           debugLogger.warn(
             'playback',
             'RadioAdapter',
             `Live radio stream produced no audio after start for "${this.getStationLabel()}" — switching relay`,
-            { step: this.fallbackStep, readyState: el.readyState, currentTime: t }
+            {
+              step: this.fallbackStep,
+              readyState: el.readyState,
+              networkState: el.networkState,
+              currentTime: t,
+            }
           );
           connectionStatusStore.reportSource('radio', {
             phase: 'retrying',
@@ -608,6 +638,97 @@ export class RadioAdapter implements PlaybackAdapter {
 
   setGraphChangeListener(listener: (() => void) | null): void {
     this.onGraphChange = listener;
+  }
+
+  setCandidateRefresher(refresher: RadioCandidateRefresher | null): void {
+    this.candidateRefresher = refresher;
+  }
+
+  private normalizeLegacyUrl(raw: string): string {
+    if (raw.includes('stream.live.vc.bbcmedia.co.uk/bbc_6music')) {
+      return 'https://as-hls-ww-live.akamaized.net/pool_81827798/live/ww/bbc_6music/bbc_6music.isml/bbc_6music-audio%3d320000.norewind.m3u8';
+    }
+    if (raw.includes('stream.live.vc.bbcmedia.co.uk/bbc_radio_one')) {
+      return 'https://as-hls-ww-live.akamaized.net/pool_01505109/live/ww/bbc_radio_one/bbc_radio_one.isml/bbc_radio_one-audio%3d320000.norewind.m3u8';
+    }
+    if (raw.includes('stream.live.vc.bbcmedia.co.uk/bbc_radio_two')) {
+      return 'https://as-hls-ww-live.akamaized.net/pool_74208725/live/ww/bbc_radio_two/bbc_radio_two.isml/bbc_radio_two-audio%3d320000.norewind.m3u8';
+    }
+    if (raw.includes('stream.live.vc.bbcmedia.co.uk/bbc_1xtra')) {
+      return 'https://as-hls-ww-live.akamaized.net/pool_92079267/live/ww/bbc_1xtra/bbc_1xtra.isml/bbc_1xtra-audio%3d128000.norewind.m3u8';
+    }
+    if (raw.includes('edge-bauerall-01-gos2.sharp-stream.com/jazz.mp3')) {
+      return 'https://radio.canstream.co.uk:8075/live.mp3';
+    }
+    return raw;
+  }
+
+  private async tryRefreshCandidates(expectedSeq: number): Promise<boolean> {
+    if (
+      this.hasAttemptedCandidateRefreshForSeq ||
+      !this.candidateRefresher ||
+      !this.currentTrack ||
+      this.loadSequence !== expectedSeq
+    ) {
+      return false;
+    }
+    this.hasAttemptedCandidateRefreshForSeq = true;
+    const trackSnapshot = this.currentTrack;
+
+    try {
+      const refreshed = await this.candidateRefresher(trackSnapshot);
+      if (!refreshed || this.loadSequence !== expectedSeq || !this.currentTrack) {
+        return false;
+      }
+
+      const incomingUrls: string[] = [];
+      if (refreshed.streamUrl) {
+        incomingUrls.push(this.normalizeLegacyUrl(refreshed.streamUrl));
+      }
+      if (Array.isArray(refreshed.fallbackUrls)) {
+        for (const alt of refreshed.fallbackUrls) {
+          if (alt) incomingUrls.push(this.normalizeLegacyUrl(alt));
+        }
+      }
+      if (refreshed.radioStation?.urlResolved) {
+        incomingUrls.push(this.normalizeLegacyUrl(refreshed.radioStation.urlResolved));
+      }
+      if (
+        refreshed.radioStation?.url &&
+        /^https?:\/\//i.test(refreshed.radioStation.url)
+      ) {
+        incomingUrls.push(this.normalizeLegacyUrl(refreshed.radioStation.url));
+      }
+
+      const existing = new Set(this.candidateUrls);
+      const newlyAdded = Array.from(new Set(incomingUrls)).filter(
+        (u) => /^https?:\/\//i.test(u) && !existing.has(u)
+      );
+
+      if (newlyAdded.length === 0) {
+        return false;
+      }
+
+      const firstNewIndex = this.candidateUrls.length;
+      this.candidateUrls = [...this.candidateUrls, ...newlyAdded];
+      this.candidateIndex = firstNewIndex;
+      this.triedStepsForCandidate.clear();
+      this.currentTrack = {
+        ...this.currentTrack,
+        streamUrl: newlyAdded[0],
+        fallbackStreamUrls: this.candidateUrls.slice(1),
+        ...(refreshed.availableQualities ? { availableQualities: refreshed.availableQualities } : {}),
+        ...(refreshed.radioStation ? { radioStation: refreshed.radioStation } : {}),
+      };
+
+      debugLogger.implementation(
+        'RadioAdapter',
+        `Refreshed ${newlyAdded.length} live stream URL(s) for "${this.getStationLabel()}"`
+      );
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   prepareForUserGesture(): void {
@@ -963,13 +1084,13 @@ export class RadioAdapter implements PlaybackAdapter {
     return run;
   }
 
-  private async detectIfProxyReturnedHls(rawUrl: string): Promise<string | null> {
+  private async probeProxyForHls(rawUrl: string): Promise<ProxyProbeResult> {
     if (this.proxyUnavailable) {
-      return null;
+      return { kind: 'unknown' };
     }
     try {
       const controller = new AbortController();
-      const timeout = window.setTimeout(() => controller.abort(), 3000);
+      const timeout = window.setTimeout(() => controller.abort(), 5500);
       const res = await fetch(this.getTargetSrc('proxy', rawUrl), {
         method: 'GET',
         signal: controller.signal,
@@ -979,18 +1100,22 @@ export class RadioAdapter implements PlaybackAdapter {
       if (res.status === 404 || ct.includes('text/html')) {
         this.proxyUnavailable = true;
         void res.body?.cancel?.().catch(() => undefined);
-        return null;
+        return { kind: 'unknown' };
       }
       if (res.status === 415 || res.headers.get('X-Stream-Is-HLS') === 'true') {
         const resolved = res.headers.get('X-Resolved-Url') || rawUrl;
         void res.body?.cancel?.().catch(() => undefined);
-        return resolved;
+        return { kind: 'hls', resolvedUrl: resolved };
+      }
+      if (res.ok && ct.startsWith('audio/')) {
+        void res.body?.cancel?.().catch(() => undefined);
+        return { kind: 'audio' };
       }
       void res.body?.cancel?.().catch(() => undefined);
     } catch {
-      // Ignore probe error
+      // Probe timed out or was interrupted; caller can still try HLS relay if URL permits
     }
-    return null;
+    return { kind: 'unknown' };
   }
 
   private async startHlsPlayback(
@@ -1246,14 +1371,16 @@ export class RadioAdapter implements PlaybackAdapter {
       currentRawUrl &&
       !this.triedStepsForCandidate.has('hls-proxy')
     ) {
-      const hlsUrl = await this.detectIfProxyReturnedHls(currentRawUrl);
+      const probe = await this.probeProxyForHls(currentRawUrl);
       if (this.loadSequence !== expectedSeq) return;
-      if (hlsUrl) {
+      const urlLooksPlainAudio = /\.(?:mp3|aac|ogg|opus|flac|wav)(?:$|\?)/i.test(currentRawUrl);
+      if (probe.kind === 'hls' || (probe.kind === 'unknown' && !urlLooksPlainAudio)) {
+        const hlsTarget = probe.kind === 'hls' ? probe.resolvedUrl : currentRawUrl;
         const nextHlsStep: FallbackStep =
-          this.proxyUnavailable && hlsUrl.startsWith('https://') ? 'hls-direct' : 'hls-proxy';
+          this.proxyUnavailable && hlsTarget.startsWith('https://') ? 'hls-direct' : 'hls-proxy';
         this.triedStepsForCandidate.add(nextHlsStep);
         try {
-          await this.startHlsPlayback(hlsUrl, expectedSeq, true, nextHlsStep);
+          await this.startHlsPlayback(hlsTarget, expectedSeq, true, nextHlsStep);
           return;
         } catch (err) {
           if (err instanceof DOMException && err.name === 'NotAllowedError') {
@@ -1389,6 +1516,59 @@ export class RadioAdapter implements PlaybackAdapter {
         }
         await this.advanceFallbackAndPlay(expectedSeq);
         return;
+      }
+    }
+
+    // 4. Before giving up, refresh the station's stream URLs live from Radio Browser
+    // in case persisted bookmark/history URLs expired or rotated CDN endpoints.
+    if (!this.hasAttemptedCandidateRefreshForSeq && this.candidateRefresher) {
+      connectionStatusStore.reportSource('radio', {
+        phase: 'retrying',
+        attempt: Math.max(1, this.reconnectAttempt + 1),
+        maxAttempts: 10,
+        detail: `Refreshing stream address for ${this.getStationLabel()}…`,
+      });
+      const refreshedAdded = await this.tryRefreshCandidates(expectedSeq);
+      if (this.loadSequence !== expectedSeq) return;
+      if (refreshedAdded) {
+        const refreshedUrl = this.getActiveCandidateUrl();
+        const initialStep = this.getInitialStepForUrl(refreshedUrl);
+        this.triedStepsForCandidate.add(initialStep);
+
+        if (initialStep === 'hls-direct' || initialStep === 'hls-proxy') {
+          try {
+            await this.startHlsPlayback(refreshedUrl, expectedSeq, true, initialStep);
+            return;
+          } catch (err) {
+            if (err instanceof DOMException && err.name === 'NotAllowedError') {
+              throw err;
+            }
+            await this.advanceFallbackAndPlay(expectedSeq);
+            return;
+          }
+        }
+
+        this.fallbackStep = initialStep;
+        const wantCors = !isMobile && !this.webAudioDisabled && initialStep === 'proxy';
+        const nextEl = this.ensureAudioElement(wantCors, expectedSeq);
+        nextEl.src = this.getTargetSrc(initialStep, refreshedUrl);
+        try {
+          this.syncNativeVolume(nextEl);
+          await nextEl.play();
+          if (this.loadSequence !== expectedSeq || this.audioEl !== nextEl) {
+            this.pauseIfAbandoned(nextEl);
+          } else if (wantCors) {
+            this.attachDesktopWebAudioAfterPlay(nextEl, expectedSeq);
+          }
+          return;
+        } catch (err) {
+          if (this.loadSequence !== expectedSeq || this.audioEl !== nextEl) return;
+          if (err instanceof DOMException && err.name === 'NotAllowedError') {
+            throw err;
+          }
+          await this.advanceFallbackAndPlay(expectedSeq);
+          return;
+        }
       }
     }
 
@@ -1559,40 +1739,22 @@ export class RadioAdapter implements PlaybackAdapter {
     this.currentTrack = track;
     this.callbacks = callbacks;
 
-    const normalizeLegacyUrl = (raw: string): string => {
-      if (raw.includes('stream.live.vc.bbcmedia.co.uk/bbc_6music')) {
-        return 'https://as-hls-ww-live.akamaized.net/pool_81827798/live/ww/bbc_6music/bbc_6music.isml/bbc_6music-audio%3d320000.norewind.m3u8';
-      }
-      if (raw.includes('stream.live.vc.bbcmedia.co.uk/bbc_radio_one')) {
-        return 'https://as-hls-ww-live.akamaized.net/pool_01505109/live/ww/bbc_radio_one/bbc_radio_one.isml/bbc_radio_one-audio%3d320000.norewind.m3u8';
-      }
-      if (raw.includes('stream.live.vc.bbcmedia.co.uk/bbc_radio_two')) {
-        return 'https://as-hls-ww-live.akamaized.net/pool_74208725/live/ww/bbc_radio_two/bbc_radio_two.isml/bbc_radio_two-audio%3d320000.norewind.m3u8';
-      }
-      if (raw.includes('stream.live.vc.bbcmedia.co.uk/bbc_1xtra')) {
-        return 'https://as-hls-ww-live.akamaized.net/pool_92079267/live/ww/bbc_1xtra/bbc_1xtra.isml/bbc_1xtra-audio%3d128000.norewind.m3u8';
-      }
-      if (raw.includes('edge-bauerall-01-gos2.sharp-stream.com/jazz.mp3')) {
-        return 'https://radio.canstream.co.uk:8075/live.mp3';
-      }
-      return raw;
-    };
-
     const urlSet = new Set<string>();
-    if (track.streamUrl) urlSet.add(normalizeLegacyUrl(track.streamUrl));
+    if (track.streamUrl) urlSet.add(this.normalizeLegacyUrl(track.streamUrl));
     if (track.fallbackStreamUrls) {
       for (const alt of track.fallbackStreamUrls) {
-        if (alt) urlSet.add(normalizeLegacyUrl(alt));
+        if (alt) urlSet.add(this.normalizeLegacyUrl(alt));
       }
     }
-    if (track.radioStation?.urlResolved) urlSet.add(normalizeLegacyUrl(track.radioStation.urlResolved));
+    if (track.radioStation?.urlResolved) urlSet.add(this.normalizeLegacyUrl(track.radioStation.urlResolved));
     if (track.radioStation?.url && /^https?:\/\//i.test(track.radioStation.url)) {
-      urlSet.add(normalizeLegacyUrl(track.radioStation.url));
+      urlSet.add(this.normalizeLegacyUrl(track.radioStation.url));
     }
 
     this.candidateUrls = Array.from(urlSet);
     this.candidateIndex = 0;
     this.triedStepsForCandidate.clear();
+    this.hasAttemptedCandidateRefreshForSeq = false;
     this.corsRestricted = true;
 
     const primaryUrl = this.getActiveCandidateUrl();
@@ -1625,7 +1787,6 @@ export class RadioAdapter implements PlaybackAdapter {
     this.clearReconnectTimer();
 
     const seq = this.loadSequence;
-    const primaryUrl = this.getActiveCandidateUrl();
     const isMobile = isMobileOrTabletDevice();
 
     connectionStatusStore.reportSource('radio', {
@@ -1637,6 +1798,19 @@ export class RadioAdapter implements PlaybackAdapter {
     if (!isMobile) {
       this.prepareForUserGesture();
     }
+
+    if (this.candidateUrls.length === 0 && this.candidateRefresher) {
+      const recovered = await this.tryRefreshCandidates(seq);
+      if (this.loadSequence !== seq || !this.userWantsPlaying) return;
+      if (recovered) {
+        const refreshedUrl = this.getActiveCandidateUrl();
+        this.fallbackStep = this.getInitialStepForUrl(refreshedUrl);
+        this.triedStepsForCandidate.clear();
+        this.triedStepsForCandidate.add(this.fallbackStep);
+      }
+    }
+
+    const primaryUrl = this.getActiveCandidateUrl();
     this.startProgressWatchdog(seq);
 
     // If HLS stream, start/resume natively via Safari native HLS or hls.js
@@ -1719,7 +1893,7 @@ export class RadioAdapter implements PlaybackAdapter {
         this.attachDesktopWebAudioAfterPlay(activeEl, seq);
       }
     } catch (err) {
-      if (this.loadSequence !== seq) return;
+      if (this.loadSequence !== seq || this.audioEl !== activeEl) return;
       if (isNotAllowedError(err)) {
         this.userWantsPlaying = false;
         this.stopProgressWatchdog();

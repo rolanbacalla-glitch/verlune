@@ -778,49 +778,79 @@ export class PocketBaseRepository {
   // --- listening_history ---
   async getListeningHistory(): Promise<ListeningHistoryEntry[]> {
     const normalizeHist = (entry: ListeningHistoryEntry): ListeningHistoryEntry => {
+      const isRadioEntry = entry.source === 'radio' || Boolean(entry.isLiveRadio);
+      const stationUuid =
+        entry.stationuuid ||
+        (entry.trackId?.startsWith('radio-') ? entry.trackId.slice('radio-'.length) : undefined);
+      const stationLabel = entry.stationName || entry.title;
       if (
-        entry.source === 'radio' &&
+        isRadioEntry &&
         (!entry.coverUrl ||
           isDemoAlbumArtworkUrl(entry.coverUrl) ||
           isSynthesizedStationArtworkUrl(entry.coverUrl) ||
           entry.coverUrl.startsWith('http://'))
       ) {
-        const inferredUuid = entry.trackId?.startsWith('radio-')
-          ? entry.trackId.slice('radio-'.length)
-          : undefined;
         return {
           ...entry,
+          isLiveRadio: true,
+          stationName: stationLabel,
+          ...(stationUuid ? { stationuuid: stationUuid } : {}),
           coverUrl: resolveStationArtworkUrl({
             favicon:
               isDemoAlbumArtworkUrl(entry.coverUrl) ||
               isSynthesizedStationArtworkUrl(entry.coverUrl)
                 ? ''
                 : entry.coverUrl,
-            name: entry.title,
-            stationuuid: inferredUuid,
+            name: stationLabel,
+            countrycode: entry.countryCode,
+            stationuuid: stationUuid,
           }),
         };
       }
-      return entry;
+      return isRadioEntry
+        ? {
+            ...entry,
+            isLiveRadio: true,
+            stationName: stationLabel,
+            ...(stationUuid ? { stationuuid: stationUuid } : {}),
+          }
+        : entry;
     };
     const local = readLocal<ListeningHistoryEntry[]>(STORAGE_KEYS.history, []).map(normalizeHist);
     if (!this.isOnline) return local;
     try {
+      const localByTrackId = new Map<string, ListeningHistoryEntry>();
+      for (const item of local) {
+        if (item.trackId && !localByTrackId.has(item.trackId)) {
+          localByTrackId.set(item.trackId, item);
+        }
+      }
       const records = await this.pb.collection('listening_history').getList(1, 30, {
         sort: '-created',
       }).catch(() => this.pb.collection('listening_history').getList(1, 30));
-      const mapped: ListeningHistoryEntry[] = records.items.map((r) =>
-        normalizeHist({
+      const mapped: ListeningHistoryEntry[] = records.items.map((r) => {
+        const trackId = String(r.track_id || '');
+        const localMatch = trackId ? localByTrackId.get(trackId) : undefined;
+        return normalizeHist({
           id: r.id,
-          trackId: String(r.track_id || ''),
+          trackId,
           title: String(r.title || ''),
           artist: String(r.artist || ''),
           album: String(r.album || ''),
           source: (r.source || 'local') as ListeningHistoryEntry['source'],
           coverUrl: String(r.cover_url || ''),
           playedAt: String(r.played_at || r.created || new Date().toISOString()),
-        })
-      );
+          ...(localMatch?.isLiveRadio ? { isLiveRadio: localMatch.isLiveRadio } : {}),
+          ...(localMatch?.stationName ? { stationName: localMatch.stationName } : {}),
+          ...(localMatch?.stationuuid ? { stationuuid: localMatch.stationuuid } : {}),
+          ...(localMatch?.streamUrl ? { streamUrl: localMatch.streamUrl } : {}),
+          ...(localMatch?.fallbackStreamUrls?.length
+            ? { fallbackStreamUrls: localMatch.fallbackStreamUrls }
+            : {}),
+          ...(localMatch?.countryCode ? { countryCode: localMatch.countryCode } : {}),
+          ...(localMatch?.bbcServiceId ? { bbcServiceId: localMatch.bbcServiceId } : {}),
+        });
+      });
       writeLocal(STORAGE_KEYS.history, mapped);
       return mapped;
     } catch {
@@ -829,15 +859,46 @@ export class PocketBaseRepository {
   }
 
   async recordHistory(track: Track): Promise<ListeningHistoryEntry[]> {
+    const isRadio = Boolean(track.isLiveRadio || track.source === 'radio');
+    const stationName = isRadio ? (track.radioStation?.name || track.title).trim() : undefined;
+    const stationuuid = isRadio
+      ? track.radioStation?.stationuuid ||
+        (track.id.startsWith('radio-') ? track.id.slice('radio-'.length) : undefined)
+      : undefined;
+    const streamUrl = isRadio
+      ? track.streamUrl || track.radioStation?.urlResolved || track.radioStation?.url
+      : undefined;
+    const fallbackStreamUrls =
+      isRadio && track.fallbackStreamUrls?.length
+        ? track.fallbackStreamUrls.slice(0, 4)
+        : undefined;
+    const countryCode = isRadio
+      ? track.countryCode || track.radioStation?.countrycode
+      : undefined;
+    const bbcServiceId = isRadio ? track.radioStation?.bbcServiceId : undefined;
+
     const entry: ListeningHistoryEntry = {
       id: `hist-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       trackId: track.id,
-      title: track.liveTrackTitle || track.title,
-      artist: track.liveTrackArtist || track.artist,
-      album: track.album,
+      title: isRadio ? stationName || track.title : track.liveTrackTitle || track.title,
+      artist: isRadio
+        ? track.liveTrackTitle
+          ? track.liveTrackArtist
+            ? `${track.liveTrackArtist} — ${track.liveTrackTitle}`
+            : track.liveTrackTitle
+          : track.artist
+        : track.liveTrackArtist || track.artist,
+      album: isRadio ? stationName || track.album : track.album,
       source: track.source,
       coverUrl: track.coverUrl,
       playedAt: new Date().toISOString(),
+      ...(isRadio ? { isLiveRadio: true } : {}),
+      ...(stationName ? { stationName } : {}),
+      ...(stationuuid ? { stationuuid } : {}),
+      ...(streamUrl ? { streamUrl } : {}),
+      ...(fallbackStreamUrls ? { fallbackStreamUrls } : {}),
+      ...(countryCode ? { countryCode } : {}),
+      ...(bbcServiceId ? { bbcServiceId } : {}),
     };
 
     const current = readLocal<ListeningHistoryEntry[]>(STORAGE_KEYS.history, []);

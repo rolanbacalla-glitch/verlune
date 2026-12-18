@@ -1663,6 +1663,71 @@ export const LibraryView = memo(function LibraryView({
                 <div className="tvos-glass rounded-3xl p-4 divide-y divide-white/[0.07]">
                   {history.slice(0, 8).map((item) => {
                     const handlePlayHistoryItem = () => {
+                      const isRadioHistory = item.source === 'radio' || Boolean(item.isLiveRadio);
+                      if (isRadioHistory) {
+                        const targetUuid =
+                          item.stationuuid ||
+                          (item.trackId?.startsWith('radio-')
+                            ? item.trackId.slice('radio-'.length)
+                            : undefined);
+                        const targetStationName = (item.stationName || item.title || '').trim();
+                        const favMatch = favoriteStations.find(
+                          (st) =>
+                            (targetUuid && st.stationuuid === targetUuid) ||
+                            (targetStationName &&
+                              st.name.trim().toLowerCase() === targetStationName.toLowerCase())
+                        );
+                        if (favMatch) {
+                          onPlayTrack(stationToTrack(favMatch, preferredStreamingQuality));
+                          return;
+                        }
+                        const resolvedUuid = targetUuid || item.trackId || item.id;
+                        const stationTitle = targetStationName || item.title || 'Live Radio';
+                        const radioFallback: Track = {
+                          id: item.trackId || (targetUuid ? `radio-${targetUuid}` : item.id),
+                          title: stationTitle,
+                          artist: item.artist || 'Live Radio',
+                          album: stationTitle,
+                          coverUrl: item.coverUrl,
+                          palette: {
+                            primary: '#E5E7EB',
+                            secondary: '#111827',
+                            tertiary: '#9CA3AF',
+                            glow: 'rgba(229, 231, 235, 0.32)',
+                          },
+                          duration: 0,
+                          source: 'radio',
+                          isLiveRadio: true,
+                          qualityBadge: 'LIVE RADIO',
+                          sampleRate: '',
+                          bitDepth: 'Live Stream',
+                          format: 'RADIO',
+                          lrcLyrics: '',
+                          ...(item.streamUrl ? { streamUrl: item.streamUrl } : {}),
+                          ...(item.fallbackStreamUrls?.length
+                            ? { fallbackStreamUrls: item.fallbackStreamUrls }
+                            : {}),
+                          ...(item.countryCode ? { countryCode: item.countryCode } : {}),
+                          radioStation: {
+                            stationuuid: resolvedUuid,
+                            name: stationTitle,
+                            url: item.streamUrl || '',
+                            urlResolved: item.streamUrl || '',
+                            homepage: '',
+                            favicon: item.coverUrl || '',
+                            countrycode: item.countryCode || 'GB',
+                            country: '',
+                            tags: [],
+                            codec: 'STREAM',
+                            bitrate: 128,
+                            votes: 0,
+                            ...(item.bbcServiceId ? { bbcServiceId: item.bbcServiceId } : {}),
+                          },
+                        };
+                        onPlayTrack(radioFallback);
+                        return;
+                      }
+
                       const matched = tracks.find(
                         (t) =>
                           t.id === item.trackId ||
@@ -1676,7 +1741,7 @@ export const LibraryView = memo(function LibraryView({
                         id: item.trackId || item.id,
                         title: item.title,
                         artist: item.artist,
-                        album: item.source === 'radio' ? 'Live Radio' : item.title,
+                        album: item.title,
                         coverUrl: item.coverUrl,
                         palette: {
                           primary: '#E5E7EB',
@@ -1686,10 +1751,10 @@ export const LibraryView = memo(function LibraryView({
                         },
                         duration: 0,
                         source: item.source,
-                        qualityBadge: item.source === 'radio' ? 'LIVE' : 'STREAM',
+                        qualityBadge: 'STREAM',
                         sampleRate: '44.1 kHz',
                         bitDepth: '16-bit',
-                        format: item.source === 'radio' ? 'RADIO' : 'STREAM',
+                        format: 'STREAM',
                         lrcLyrics: '',
                         ...(item.source === 'spotify' && item.trackId?.startsWith('spotify:')
                           ? { spotifyUri: item.trackId }

@@ -275,7 +275,10 @@ import {
 import { playbackTimeStore } from './services/playbackTimeStore';
 import { scrobbleTrack } from './services/scrobbleService';
 import { PocketBaseRepository } from './services/pocketbaseService';
-import { stationToTrack } from './services/radioBrowserService';
+import {
+  resolveFreshStationByUuidOrName,
+  stationToTrack,
+} from './services/radioBrowserService';
 import { airPlayController } from './services/airPlayService';
 import { debugLogger } from './services/debugLogger';
 import {
@@ -1240,10 +1243,93 @@ export default function App() {
     }
   }, [showToast]);
 
+  const radioStationsRef = useRef(radioStations);
+  radioStationsRef.current = radioStations;
+  const favoriteStationsRef = useRef(favoriteStations);
+  favoriteStationsRef.current = favoriteStations;
+  const recentItemsRef = useRef(recentItems);
+  recentItemsRef.current = recentItems;
+  const preferredStreamingQualityRef = useRef(settings.preferredStreamingQuality);
+  preferredStreamingQualityRef.current = settings.preferredStreamingQuality;
+  const patchTrackInQueueRef = useRef<(trackId: string, patch: Partial<Track>) => void>(() => {});
+
   useEffect(() => {
     const manager = managerRef.current ?? (managerRef.current = new PlaybackManager());
     manager.setAudioGraphListener(() => {
       setAudioGraphVersion((v) => v + 1);
+    });
+    manager.radioAdapter.setCandidateRefresher(async (track) => {
+      const targetUuid =
+        track.radioStation?.stationuuid ||
+        (track.id.startsWith('radio-') ? track.id.slice('radio-'.length) : undefined);
+      const targetName = (track.radioStation?.name || track.title || '').trim();
+      const normName = targetName.toLowerCase();
+
+      // 1. Check in-memory live discovery & saved station pools for fresher mirrors first
+      const inMemoryPools = [...radioStationsRef.current, ...favoriteStationsRef.current];
+      const existingUrls = new Set(
+        [
+          track.streamUrl,
+          ...(track.fallbackStreamUrls ?? []),
+          track.radioStation?.urlResolved,
+          track.radioStation?.url,
+        ]
+          .filter((u): u is string => Boolean(u && /^https?:\/\//i.test(u)))
+      );
+
+      const poolMatch = inMemoryPools.find(
+        (st) =>
+          (targetUuid && st.stationuuid === targetUuid) ||
+          (normName && st.name.trim().toLowerCase() === normName)
+      );
+      if (poolMatch) {
+        const poolTrack = stationToTrack(poolMatch, preferredStreamingQualityRef.current);
+        const poolHasNew = [poolTrack.streamUrl, ...(poolTrack.fallbackStreamUrls ?? [])].some(
+          (u) => Boolean(u && !existingUrls.has(u))
+        );
+        if (poolHasNew && poolTrack.streamUrl) {
+          patchTrackInQueueRef.current(track.id, {
+            streamUrl: poolTrack.streamUrl,
+            fallbackStreamUrls: poolTrack.fallbackStreamUrls,
+            availableQualities: poolTrack.availableQualities,
+            radioStation: poolMatch,
+            ...(poolTrack.coverUrl ? { coverUrl: poolTrack.coverUrl } : {}),
+          });
+          return {
+            streamUrl: poolTrack.streamUrl,
+            fallbackUrls: poolTrack.fallbackStreamUrls,
+            availableQualities: poolTrack.availableQualities,
+            radioStation: poolMatch,
+          };
+        }
+      }
+
+      // 2. Fetch fresh station record from Radio Browser mirrors / UK presets
+      const fresh = await resolveFreshStationByUuidOrName({
+        stationuuid: targetUuid,
+        name: targetName,
+        countryCode: track.countryCode || track.radioStation?.countrycode,
+        bbcServiceId: track.radioStation?.bbcServiceId,
+      });
+      if (!fresh) return null;
+
+      const freshTrack = stationToTrack(fresh, preferredStreamingQualityRef.current);
+      if (!freshTrack.streamUrl) return null;
+
+      patchTrackInQueueRef.current(track.id, {
+        streamUrl: freshTrack.streamUrl,
+        fallbackStreamUrls: freshTrack.fallbackStreamUrls,
+        availableQualities: freshTrack.availableQualities,
+        radioStation: fresh,
+        ...(freshTrack.coverUrl ? { coverUrl: freshTrack.coverUrl } : {}),
+      });
+
+      return {
+        streamUrl: freshTrack.streamUrl,
+        fallbackUrls: freshTrack.fallbackStreamUrls,
+        availableQualities: freshTrack.availableQualities,
+        radioStation: fresh,
+      };
     });
     manager.setExternalVolumeListener((extVol, extMuted) => {
       if (isLeadInPendingRef.current) return;
@@ -1385,6 +1471,7 @@ export default function App() {
       )
     );
   }, []);
+  patchTrackInQueueRef.current = patchTrackInQueue;
 
   const patchTracksByIds = useCallback((trackIds: Set<string>, patch: Partial<Track>) => {
     if (trackIds.size === 0) return;
@@ -1655,19 +1742,7 @@ export default function App() {
       const targetTrack = currentTrack;
       resolveStationBaseArtwork(targetTrack);
 
-      void fetchLiveRadioMetadata({
-        streamUrl: targetTrack.streamUrl,
-        stationName: targetTrack.radioStation?.name || targetTrack.title,
-        bbcServiceId: targetTrack.radioStation?.bbcServiceId,
-        forceProbe: true,
-      }).then((payload) => {
-        if (payload && currentTrackRef.current.id === targetTrack.id) {
-          applyRadioMetadataPayload(currentTrackRef.current, payload, {
-            immediate: true,
-          });
-        }
-      });
-
+      let receivedLiveEvent = false;
       const unsubscribe = subscribeToLiveRadioMetadata(
         {
           streamUrl: targetTrack.streamUrl,
@@ -1675,11 +1750,32 @@ export default function App() {
           bbcServiceId: targetTrack.radioStation?.bbcServiceId,
         },
         (payload) => {
+          receivedLiveEvent = true;
           if (currentTrackRef.current.id === targetTrack.id) {
             applyRadioMetadataPayload(currentTrackRef.current, payload);
           }
         }
       );
+
+      // Delay initial non-forced metadata check slightly so SSE & stream ICY tap
+      // avoid opening simultaneous duplicate upstream connections at stream startup.
+      const initialCheckTimer = window.setTimeout(() => {
+        if (receivedLiveEvent || document.visibilityState === 'hidden') return;
+        const active = currentTrackRef.current;
+        if (active.id !== targetTrack.id || !active.isLiveRadio) return;
+        void fetchLiveRadioMetadata({
+          streamUrl: active.streamUrl,
+          stationName: active.radioStation?.name || active.title,
+          bbcServiceId: active.radioStation?.bbcServiceId,
+          forceProbe: false,
+        }).then((payload) => {
+          if (payload && currentTrackRef.current.id === targetTrack.id) {
+            applyRadioMetadataPayload(currentTrackRef.current, payload, {
+              immediate: true,
+            });
+          }
+        });
+      }, 2200);
 
       const fallbackInterval = window.setInterval(() => {
         if (document.visibilityState === 'hidden') return;
@@ -1699,6 +1795,7 @@ export default function App() {
 
       return () => {
         unsubscribe();
+        window.clearTimeout(initialCheckTimer);
         window.clearInterval(fallbackInterval);
         if (liveMetaDebounceRef.current !== null) {
           window.clearTimeout(liveMetaDebounceRef.current);
@@ -2420,9 +2517,56 @@ export default function App() {
         !track.isLiveRadio && !track.objectUrl && !track.streamUrl && track.source === 'local'
       );
       managerRef.current?.prepareForUserGesture(track.source, needsWebAudio);
+
+      let hydratedTrack = track;
+      if (track.isLiveRadio || track.source === 'radio') {
+        const targetUuid =
+          track.radioStation?.stationuuid ||
+          (track.id.startsWith('radio-') ? track.id.slice('radio-'.length) : undefined);
+        const normName = (track.radioStation?.name || track.title || '').trim().toLowerCase();
+        const recentMatch = recentItemsRef.current.find((item) => {
+          if (!item.track.isLiveRadio && item.track.source !== 'radio') return false;
+          const ruuid = item.track.radioStation?.stationuuid;
+          const rname = (item.track.radioStation?.name || item.track.title || '').trim().toLowerCase();
+          return Boolean((targetUuid && ruuid === targetUuid) || (normName && rname === normName));
+        })?.track;
+        const poolStation = [...radioStationsRef.current, ...favoriteStationsRef.current].find(
+          (st) =>
+            (targetUuid && st.stationuuid === targetUuid) ||
+            (normName && st.name.trim().toLowerCase() === normName)
+        );
+        const poolTrack = poolStation
+          ? stationToTrack(poolStation, settings.preferredStreamingQuality)
+          : recentMatch;
+
+        if (poolTrack) {
+          const mergedFallbacks = Array.from(
+            new Set([
+              ...(track.fallbackStreamUrls ?? []),
+              ...(poolTrack.streamUrl && poolTrack.streamUrl !== track.streamUrl
+                ? [poolTrack.streamUrl]
+                : []),
+              ...(poolTrack.fallbackStreamUrls ?? []),
+            ])
+          ).filter(Boolean);
+          hydratedTrack = {
+            ...track,
+            isLiveRadio: true,
+            streamUrl: track.streamUrl || poolTrack.streamUrl,
+            ...(mergedFallbacks.length > 0 ? { fallbackStreamUrls: mergedFallbacks } : {}),
+            ...(!track.availableQualities && poolTrack.availableQualities
+              ? { availableQualities: poolTrack.availableQualities }
+              : {}),
+            ...(!track.radioStation?.urlResolved && poolTrack.radioStation
+              ? { radioStation: poolTrack.radioStation }
+              : {}),
+          };
+        }
+      }
+
       const prepared = applyQualityToTrack(
-        track,
-        track.selectedQualityId ?? settings.preferredStreamingQuality
+        hydratedTrack,
+        hydratedTrack.selectedQualityId ?? settings.preferredStreamingQuality
       );
       const existingIdx = queue.findIndex((item) => item.id === prepared.id);
       if (existingIdx >= 0) {

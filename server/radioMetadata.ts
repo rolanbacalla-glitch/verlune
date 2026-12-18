@@ -954,6 +954,8 @@ async function fetchBbcRmsMetadata(
   }
 }
 
+const inFlightMetadataProbes = new Map<string, Promise<ParsedRadioMetadata | null>>();
+
 export async function resolveRadioMetadata(options: {
   streamUrl?: string;
   stationName?: string;
@@ -981,21 +983,38 @@ export async function resolveRadioMetadata(options: {
     }
   }
 
-  try {
-    const isHls = streamUrl.split('?')[0].toLowerCase().endsWith('.m3u8');
-    const parsed = isHls
-      ? await probeHlsMetadata(streamUrl, validateUrl, signal, stationName)
-      : await probeIcyMetadata(streamUrl, validateUrl, signal, stationName);
-
-    if (parsed) {
-      publishRadioMetadata(streamUrl, parsed);
-      return parsed;
-    }
-  } catch {
-    // Return cached fallback if available
+  const probeKey = normalizeStreamKey(streamUrl);
+  const existingProbe = inFlightMetadataProbes.get(probeKey);
+  if (existingProbe) {
+    return existingProbe;
   }
 
-  return getCachedRadioMetadata(streamUrl);
+  const probeTask = (async (): Promise<ParsedRadioMetadata | null> => {
+    try {
+      const isHls = streamUrl.split('?')[0].toLowerCase().endsWith('.m3u8');
+      const parsed = isHls
+        ? await probeHlsMetadata(streamUrl, validateUrl, signal, stationName)
+        : await probeIcyMetadata(streamUrl, validateUrl, signal, stationName);
+
+      if (parsed) {
+        publishRadioMetadata(streamUrl, parsed);
+        return parsed;
+      }
+    } catch {
+      // Return cached fallback if available
+    }
+
+    return getCachedRadioMetadata(streamUrl);
+  })();
+
+  inFlightMetadataProbes.set(probeKey, probeTask);
+  try {
+    return await probeTask;
+  } finally {
+    if (inFlightMetadataProbes.get(probeKey) === probeTask) {
+      inFlightMetadataProbes.delete(probeKey);
+    }
+  }
 }
 
 export function registerRadioMetadataRoutes(
@@ -1116,7 +1135,9 @@ export function registerRadioMetadataRoutes(
     if (cached) {
       res.write(`data: ${JSON.stringify(cached)}\n\n`);
     }
-    void runProbe(true);
+    const initialTimer = setTimeout(() => {
+      void runProbe(false);
+    }, 1200);
 
     const pollInterval = setInterval(() => {
       void runProbe(true);
@@ -1130,6 +1151,7 @@ export function registerRadioMetadataRoutes(
 
     req.on('close', () => {
       controller.abort();
+      clearTimeout(initialTimer);
       clearInterval(pollInterval);
       clearInterval(heartbeat);
       const setForUrl = sseSubscribers.get(key);
