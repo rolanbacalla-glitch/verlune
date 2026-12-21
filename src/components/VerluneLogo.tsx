@@ -1,9 +1,15 @@
 export const VERLUNE_BRAND_WORDMARK_SRC = '/verlune-wordmark.png';
 export const VERLUNE_SPLASH_SVG_SRC = '/splash-screen.svg';
 
-/** Branch the bundle was built from. `main` (production) gets the black logo; every other branch (dev) gets red. */
+/** Branch the bundle was built from. `main` (production / verlune.stream) gets black; `dev` (dev.verlune.stream) gets red. */
 const BUILD_BRANCH = typeof __VERLUNE_BRANCH__ === 'string' ? __VERLUNE_BRANCH__ : 'dev';
-export const IS_MAIN_BUILD = BUILD_BRANCH === 'main';
+const IS_DEV_HOST =
+  typeof window !== 'undefined' && /^dev\.verlune\.stream$/i.test(window.location.hostname);
+const IS_PROD_HOST =
+  typeof window !== 'undefined' &&
+  /(^|\.)verlune\.stream$/i.test(window.location.hostname) &&
+  !IS_DEV_HOST;
+export const IS_MAIN_BUILD = IS_DEV_HOST ? false : IS_PROD_HOST || BUILD_BRANCH === 'main';
 
 export const VERLUNE_BRAND_MARK_SRC = IS_MAIN_BUILD ? '/verlune-mark-black.svg' : '/verlune-mark.svg';
 
