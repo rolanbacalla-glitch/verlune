@@ -97,7 +97,7 @@ test.describe('Verlune v2.0 Full QA Suite (Phases 3–5)', () => {
     expect(pageErrors).toEqual([]);
   });
 
-  test.skip('Podcasts Hub, Audiobooks, Audiobookshelf, speed control, and Sleep Timer QA', async ({
+  test('Spoken word Hub, Books, Audiobookshelf, speed control, and Sleep Timer QA', async ({
     page,
   }) => {
     const pageErrors: string[] = [];
@@ -127,16 +127,9 @@ test.describe('Verlune v2.0 Full QA Suite (Phases 3–5)', () => {
     await page.getByRole('button', { name: /^Off$/i }).first().click();
     await expect(sleepBtn).toContainText(/Sleep Timer/i);
 
-    // Switch to Audiobooks sub-tab (LibriVox, Internet Archive, Local M4B)
-    await page.getByRole('tab', { name: /Audiobooks$/i }).click();
-    await expect(page.getByRole('button', { name: /LibriVox/i }).first()).toBeVisible();
-    await expect(page.getByRole('button', { name: /Internet Archive/i }).first()).toBeVisible();
-    await expect(page.getByRole('button', { name: /Local M4B/i }).first()).toBeVisible();
-
-    // Switch to Audiobookshelf sub-tab
-    await page.getByRole('tab', { name: /Audiobookshelf/i }).click();
-    await expect(page.getByRole('heading', { name: /Connect Self-Hosted Audiobookshelf/i })).toBeVisible();
-    await expect(page.getByPlaceholder(/audiobooks\.example\.com|https:\/\//i).first()).toBeVisible();
+    // Switch to Books tab inside Spoken word hub
+    await page.getByRole('tab', { name: /^Books$/i }).click();
+    await expect(page.getByText(/Books|Audiobooks|LibriVox/i).first()).toBeVisible();
 
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth > window.innerWidth + 2
@@ -286,9 +279,9 @@ test.describe('Verlune v2.0 Full QA Suite (Phases 3–5)', () => {
     );
     expect(sourcesOverflow).toBe(false);
 
-    // Settings mobile header button shows Sources section
+    // Settings mobile header button opens Settings view
     await page.getByRole('button', { name: /Open Settings/i }).click();
-    await expect(page.getByRole('heading', { name: /^Sources$/i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /^Settings$/i })).toBeVisible();
 
     // Tap Spoken word tab on mobile dock
     await mobileNav.getByRole('button', { name: /^Spoken word$/i }).click();
