@@ -1,6 +1,15 @@
 export const VERLUNE_BRAND_WORDMARK_SRC = '/verlune-wordmark.png';
-export const VERLUNE_BRAND_MARK_SRC = '/verlune-mark.svg';
 export const VERLUNE_SPLASH_SVG_SRC = '/splash-screen.svg';
+
+/** Branch the bundle was built from. `main` (production) gets the black logo; every other branch (dev) gets red. */
+const BUILD_BRANCH = typeof __VERLUNE_BRANCH__ === 'string' ? __VERLUNE_BRANCH__ : 'dev';
+export const IS_MAIN_BUILD = BUILD_BRANCH === 'main';
+
+export const VERLUNE_BRAND_MARK_SRC = IS_MAIN_BUILD ? '/verlune-mark-black.svg' : '/verlune-mark.svg';
+
+const LOGO_SURFACE = IS_MAIN_BUILD
+  ? 'bg-[#09090B] ring-1 ring-zinc-500/40 shadow-[0_6px_18px_rgba(0,0,0,0.55)]'
+  : 'bg-[#991B1B] ring-1 ring-red-400/50 shadow-[0_6px_18px_rgba(185,28,28,0.5)]';
 
 interface VerluneLogoProps {
   variant?: 'wordmark' | 'mark';
@@ -16,7 +25,8 @@ export function VerluneLogo({
   if (variant === 'wordmark') {
     return (
       <span
-        className={`verlune-logo relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[#991B1B] px-3 py-1.5 ring-1 ring-red-400/50 shadow-[0_6px_18px_rgba(185,28,28,0.5)] ${className}`}
+        data-logo-theme={IS_MAIN_BUILD ? 'black' : 'red'}
+        className={`verlune-logo relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-xl px-3 py-1.5 ${LOGO_SURFACE} ${className}`}
       >
         <img
           src={VERLUNE_BRAND_WORDMARK_SRC}
@@ -33,7 +43,8 @@ export function VerluneLogo({
 
   return (
     <span
-      className={`verlune-logo relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[#991B1B] ring-1 ring-red-400/50 shadow-[0_6px_16px_rgba(185,28,28,0.5)] ${className}`}
+      data-logo-theme={IS_MAIN_BUILD ? 'black' : 'red'}
+      className={`verlune-logo relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-xl ${LOGO_SURFACE} ${className}`}
     >
       <img
         src={VERLUNE_BRAND_MARK_SRC}

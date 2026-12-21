@@ -1,3 +1,4 @@
+import { execSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -67,7 +68,22 @@ function verluneReleaseManifestPlugin(): Plugin {
   };
 }
 
+function resolveBuildBranch(): string {
+  const fromEnv = process.env.VERLUNE_BRANCH || process.env.VERCEL_GIT_COMMIT_REF;
+  if (fromEnv) return fromEnv.trim();
+  try {
+    return execSync('git rev-parse --abbrev-ref HEAD', { stdio: ['ignore', 'pipe', 'ignore'] })
+      .toString()
+      .trim();
+  } catch {
+    return 'dev';
+  }
+}
+
 export default defineConfig({
+  define: {
+    __VERLUNE_BRANCH__: JSON.stringify(resolveBuildBranch()),
+  },
   plugins: [react(), tailwindcss(), verluneReleaseManifestPlugin()],
   server: {
     host: '0.0.0.0',
