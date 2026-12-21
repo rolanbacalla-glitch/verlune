@@ -1,9 +1,7 @@
 name: Sync Dev to Main
 
 on:
-  schedule:
-    # Tuesdays & Thursdays at 10:00 AM UTC
-    - cron: '0 10 * * 2,4'
+  # Manual only - run from the GitHub Actions tab when ready to sync.
   workflow_dispatch:
 
 permissions:
