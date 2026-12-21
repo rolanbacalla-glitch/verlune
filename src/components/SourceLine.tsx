@@ -14,6 +14,8 @@ export interface SourceLineProps {
   variant?: 'default' | 'compact';
   /** Include secondary detail (e.g. podcast show or audiobook provider) when not already in sourceLabel */
   showDetail?: boolean;
+  /** Whether to append the compact qualityLabel (codec/bit-depth/sample-rate). Default true. */
+  showQuality?: boolean;
   className?: string;
 }
 
@@ -24,6 +26,7 @@ export const SourceLine = memo(function SourceLine({
   isSpotifyFreeAccount,
   variant = 'default',
   showDetail = false,
+  showQuality = true,
   className = '',
 }: SourceLineProps) {
   const attribution = useMemo(
@@ -115,7 +118,7 @@ export const SourceLine = memo(function SourceLine({
               <span className="text-white/75">{attribution.detail}</span>
             </>
           )}
-          {attribution.qualityLabel && (
+          {showQuality && attribution.qualityLabel && (
             <>
               <span aria-hidden="true" className="mx-1.5 text-white/30">
                 ·

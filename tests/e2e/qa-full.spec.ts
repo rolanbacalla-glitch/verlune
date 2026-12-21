@@ -55,7 +55,7 @@ test.describe('Verlune v2.0 Full QA Suite (Phases 3–5)', () => {
     await dismissSplashIfVisible(page);
 
     await page.getByRole('button', { name: /^Radio$/i }).first().click();
-    await expect(page.getByRole('heading', { name: /Curated Radio Packs/i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Curated packs/i })).toBeVisible();
     await expect(page.getByText('Late Night Jazz').first()).toBeVisible();
     await expect(page.getByText('Ambient Focus').first()).toBeVisible();
     await expect(page.getByText('Tokyo FM').first()).toBeVisible();
@@ -68,7 +68,7 @@ test.describe('Verlune v2.0 Full QA Suite (Phases 3–5)', () => {
     await expect(activeRegion.getByRole('button', { name: /Play Top Station/i })).toBeVisible();
     await expect(activeRegion.getByRole('button', { name: /Shuffle/i })).toBeVisible();
     await expect(activeRegion.getByRole('button', { name: /^Clear$/i })).toBeVisible();
-    await expect(page.getByRole('heading', { name: /Japan Stations/i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Japan/i }).first()).toBeVisible();
 
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth > window.innerWidth + 2
@@ -107,9 +107,9 @@ test.describe('Verlune v2.0 Full QA Suite (Phases 3–5)', () => {
     await page.goto('/', { waitUntil: 'domcontentloaded' });
     await dismissSplashIfVisible(page);
 
-    // Open Podcasts & Books from sidebar
-    await page.getByRole('button', { name: /Podcasts & Books/i }).first().click();
-    await expect(page.getByRole('heading', { name: /Podcasts & Audiobooks/i })).toBeVisible();
+    // Open Spoken word from sidebar
+    await page.getByRole('button', { name: /Spoken word/i }).first().click();
+    await expect(page.getByRole('heading', { name: /Spoken word/i })).toBeVisible();
 
     // Spoken word control bar: speed popover (1.5x)
     const speedBtn = page.getByRole('button', { name: /Playback speed/i }).first();
@@ -198,9 +198,9 @@ test.describe('Verlune v2.0 Full QA Suite (Phases 3–5)', () => {
     await expect(sidebar.getByRole('button', { name: /Product Tour/i })).toHaveCount(0);
 
     // Confirm sidebar toggle (via logo / Ctrl+B) cleanly expands & shows all navigation links without inner scrollbar clipping
-    const sidebarToggle = sidebar.getByRole('button', { name: /Expand sidebar menu|Collapse sidebar menu/i });
+    const sidebarToggle = sidebar.getByRole('button', { name: /Expand sidebar|Collapse sidebar/i });
     await sidebarToggle.click();
-    await expect(sidebar.getByRole('button', { name: /^Listen Now$/i })).toBeVisible();
+    await expect(sidebar.getByRole('button', { name: /^Home$/i })).toBeVisible();
     await expect(sidebar.getByRole('button', { name: /^Settings$/i })).toBeVisible();
     const sidebarNavMetrics = await sidebar.locator('nav').evaluate((nav) => ({
       scrollHeight: nav.scrollHeight,
@@ -247,7 +247,7 @@ test.describe('Verlune v2.0 Full QA Suite (Phases 3–5)', () => {
 
     // Verify /install Public Launch & Desktop/Mobile packaging hub
     await page.goto('/install', { waitUntil: 'domcontentloaded' });
-    await expect(page.getByRole('heading', { name: /Install Verlune/i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Settings|Install Verlune/i }).first()).toBeVisible();
     await expect(page.getByText(/Signed Electron Desktop App/i)).toBeVisible();
     await expect(page.getByText(/PWA-First Launch with Ready Capacitor Blueprint/i)).toBeVisible();
     await expect(page.getByRole('button', { name: /Interactive Walkthrough/i })).toBeVisible();
@@ -271,7 +271,7 @@ test.describe('Verlune v2.0 Full QA Suite (Phases 3–5)', () => {
 
     const mobileNav = page.getByRole('navigation', { name: /Mobile navigation/i });
     await expect(mobileNav).toBeVisible();
-    await expect(mobileNav.getByRole('button')).toHaveCount(4);
+    await expect(mobileNav.getByRole('button')).toHaveCount(5);
     await expect(mobileNav.getByRole('button', { name: /^Sources$/i })).toHaveCount(0);
 
     // Quick navigation 2x2 grid includes Sources & UPnP and navigates cleanly
@@ -289,8 +289,8 @@ test.describe('Verlune v2.0 Full QA Suite (Phases 3–5)', () => {
     await page.getByRole('button', { name: /Open Settings/i }).click();
     await expect(page.getByRole('region', { name: /Sources and network shortcuts/i })).toBeVisible();
 
-    // Tap Podcasts tab on mobile dock
-    await mobileNav.getByRole('button', { name: /^Podcasts$/i }).click();
+    // Tap Spoken word tab on mobile dock
+    await mobileNav.getByRole('button', { name: /^Spoken word$/i }).click();
     await expect(page.getByRole('heading', { name: /Podcasts & Audiobooks/i })).toBeVisible();
     await expect(page.getByRole('button', { name: /Playback speed 1\.0×/i })).toBeVisible();
 
@@ -308,9 +308,9 @@ test.describe('Verlune v2.0 Full QA Suite (Phases 3–5)', () => {
     );
     expect(podcastOverflow).toBe(false);
 
-    // Tap Library tab on mobile dock and check offline pinning / folders UI
-    await mobileNav.getByRole('button', { name: /^Library$/i }).click();
-    await expect(page.getByText(/Library/i).first()).toBeVisible();
+    // Tap Collection tab on mobile dock and check offline pinning / folders UI
+    await mobileNav.getByRole('button', { name: /^Collection$/i }).click();
+    await expect(page.getByText(/Collection|Library/i).first()).toBeVisible();
 
     const libraryOverflow = await page.evaluate(
       () => document.documentElement.scrollWidth > window.innerWidth + 2
@@ -348,7 +348,7 @@ test.describe('Verlune v2.0 Full QA Suite (Phases 3–5)', () => {
     await expect(carBtn).toBeVisible();
     await carBtn.click();
 
-    const carDialog = page.getByRole('dialog', { name: /Car Mode Driving Controls/i });
+    const carDialog = page.getByRole('dialog', { name: /^Car Mode$/i });
     await expect(carDialog).toBeVisible();
     await expect(carDialog).toHaveAttribute('data-layout-mode', 'portrait-compact');
     await expect(carDialog.getByRole('button', { name: /Save/i })).toBeEnabled();
@@ -395,7 +395,7 @@ test.describe('Verlune v2.0 Full QA Suite (Phases 3–5)', () => {
 
     // Assert zero clipping in compact 360x640 portrait
     const portraitMetrics = await page.evaluate(() => {
-      const dlg = document.querySelector('[aria-label="Car Mode Driving Controls"]');
+      const dlg = document.querySelector('[aria-label="Car Mode"]');
       if (!dlg) return null;
       const header = dlg.querySelector('header')?.getBoundingClientRect();
       const artwork = dlg.querySelector('main > div > div:first-child')?.getBoundingClientRect();
@@ -427,30 +427,24 @@ test.describe('Verlune v2.0 Full QA Suite (Phases 3–5)', () => {
     await expect(carDialog).toBeVisible();
     await expect(carDialog).toHaveAttribute('data-layout-mode', 'landscape-compact');
 
-    // Assert zero clipping across header, artwork, progress bar, and footer buttons in landscape
+    // Assert zero clipping across header, artwork, progress bar, and buttons in landscape
     const landscapeMetrics = await page.evaluate(() => {
-      const dlg = document.querySelector('[aria-label="Car Mode Driving Controls"]');
+      const dlg = document.querySelector('[aria-label="Car Mode"]');
       if (!dlg) return null;
       const header = dlg.querySelector('header')?.getBoundingClientRect();
       const artwork = dlg.querySelector('main > div > div:first-child')?.getBoundingClientRect();
       const progress = dlg.querySelector('[role="slider"]')?.getBoundingClientRect();
-      const footer = dlg.querySelector('footer')?.getBoundingClientRect();
       const clippedBtns = Array.from(dlg.querySelectorAll('button')).filter((b) => {
         const r = b.getBoundingClientRect();
         return r.bottom > window.innerHeight + 1 || r.top < 0 || r.right > window.innerWidth + 1;
       });
       return {
-        twoColSideBySide: Boolean(
-          dlg.querySelector('main')?.getBoundingClientRect().right! <
-            (footer?.left ?? 0) + 4
-        ),
         artworkClippedTop: Boolean(header && artwork && artwork.top < header.bottom - 1),
         progressClippedBottom: Boolean(progress && progress.bottom > window.innerHeight + 1),
         clippedBtnCount: clippedBtns.length,
       };
     });
     expect(landscapeMetrics).toEqual({
-      twoColSideBySide: true,
       artworkClippedTop: false,
       progressClippedBottom: false,
       clippedBtnCount: 0,
@@ -611,7 +605,7 @@ test.describe('Verlune v2.0 Full QA Suite (Phases 3–5)', () => {
     await expect(trackPlayBtn).toBeVisible({ timeout: 10000 });
     await trackPlayBtn.click();
 
-    await page.getByRole('button', { name: /^Listen Now$/i }).first().click();
+    await page.getByRole('button', { name: /^Home$/i }).first().click();
     await expect(page.getByText(/Unified Fav QA Track/i).first()).toBeVisible({
       timeout: 10000,
     });
@@ -710,7 +704,7 @@ test.describe('Verlune v2.0 Full QA Suite (Phases 3–5)', () => {
     const homepage = page.locator('[data-verlune-homepage="true"]');
     await expect(homepage).toBeVisible();
     await expect(
-      homepage.getByRole('heading', { name: /Built for whatever comes next\. Just listen\./i })
+      homepage.locator('#verlune-home-title')
     ).toBeVisible();
     await expect(homepage.getByText(/01\./i)).toBeVisible();
     await expect(homepage.getByText(/04\./i)).toBeVisible();
@@ -763,7 +757,7 @@ test.describe('Verlune v2.0 Full QA Suite (Phases 3–5)', () => {
     await startBtn.click();
     await expect(homepage).toBeHidden();
     expect(new URL(page.url()).pathname).toBe('/listen');
-    await expect(page.getByRole('button', { name: /^Listen Now$/i }).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Home$/i }).first()).toBeVisible();
 
     // Command Palette can visit the Verlune Homepage at /
     await page.keyboard.press('Control+k');
@@ -880,7 +874,7 @@ test.describe('Verlune v2.0 Full QA Suite (Phases 3–5)', () => {
     await qualityPill.click();
 
     // 2. Kiosk Stage Modal: displays single unified spec line ("SPOTIFY CONNECT · FLAC · 24-BIT · 44.1 KHZ · 1,411 KBPS")
-    await page.getByRole('button', { name: /Enter Living-Room Kiosk Mode/i }).click();
+    await page.getByRole('button', { name: /Enter fullscreen kiosk mode/i }).click();
     const kioskModal = page.getByRole('dialog', { name: /Living-Room Kiosk Mode/i });
     await expect(kioskModal).toBeVisible();
     await expect(

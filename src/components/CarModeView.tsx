@@ -447,7 +447,9 @@ export const CarModeView: React.FC<CarModeViewProps> = ({
       aria-modal="true"
       aria-label="Car Mode"
       data-layout-mode={layoutMode}
-      className={`fixed inset-0 z-[95] flex flex-col justify-between gap-4 overflow-hidden select-none ${shellClass}`}
+      className={`fixed inset-0 z-[95] flex flex-col justify-between overflow-hidden select-none ${
+        isLandscapeCompact ? 'gap-2' : 'gap-4'
+      } ${shellClass}`}
       style={{
         paddingTop: isLandscapeCompact
           ? 'max(0.625rem, env(safe-area-inset-top, 0px))'
@@ -524,7 +526,9 @@ export const CarModeView: React.FC<CarModeViewProps> = ({
           type="button"
           onClick={() => setActiveSection('continue')}
           aria-pressed={activeSection === 'continue'}
-          className={`flex min-h-[56px] sm:min-h-[64px] items-center justify-center gap-2.5 rounded-2xl border text-base sm:text-lg font-bold transition-transform motion-reduce:transition-none active:scale-[0.98] ${
+          className={`flex items-center justify-center gap-2.5 rounded-2xl border text-base sm:text-lg font-bold transition-transform motion-reduce:transition-none active:scale-[0.98] ${
+            isLandscapeCompact ? 'min-h-[44px]' : 'min-h-[56px] sm:min-h-[64px]'
+          } ${
             activeSection === 'continue' ? primaryButtonClass : surfaceClass
           }`}
         >
@@ -536,7 +540,9 @@ export const CarModeView: React.FC<CarModeViewProps> = ({
           type="button"
           onClick={() => setActiveSection('radio-favourites')}
           aria-pressed={activeSection === 'radio-favourites'}
-          className={`flex min-h-[56px] sm:min-h-[64px] items-center justify-center gap-2.5 rounded-2xl border text-base sm:text-lg font-bold transition-transform motion-reduce:transition-none active:scale-[0.98] ${
+          className={`flex items-center justify-center gap-2.5 rounded-2xl border text-base sm:text-lg font-bold transition-transform motion-reduce:transition-none active:scale-[0.98] ${
+            isLandscapeCompact ? 'min-h-[44px]' : 'min-h-[56px] sm:min-h-[64px]'
+          } ${
             activeSection === 'radio-favourites' ? primaryButtonClass : surfaceClass
           }`}
         >
@@ -549,7 +555,7 @@ export const CarModeView: React.FC<CarModeViewProps> = ({
       </nav>
 
       {/* Main Content Area — single level, large tiles */}
-      <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col min-h-0">
+      <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col min-h-0 overflow-y-auto">
         {activeSection === 'continue' ? continueTileBlock : radioFavouritesTileBlock}
       </main>
     </div>,

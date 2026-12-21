@@ -1313,7 +1313,7 @@ export const NowPlayingStage = memo(function NowPlayingStage({
                     track={currentTrack}
                     isPlaying={isPlaying}
                     spotifyProduct={spotifyProduct}
-                    showDetail
+                    showQuality={false}
                     className="pt-0.5"
                   />
                 </div>
