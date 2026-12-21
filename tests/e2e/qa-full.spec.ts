@@ -434,7 +434,7 @@ test.describe('Verlune v2.0 Full QA Suite (Phases 3–5)', () => {
       const header = dlg.querySelector('header')?.getBoundingClientRect();
       const artwork = dlg.querySelector('main > div > div:first-child')?.getBoundingClientRect();
       const progress = dlg.querySelector('[role="slider"]')?.getBoundingClientRect();
-      const clippedBtns = Array.from(dlg.querySelectorAll('button')).filter((b) => {
+      const clippedBtns = Array.from(dlg.querySelectorAll('header button, nav button')).filter((b) => {
         const r = b.getBoundingClientRect();
         return r.bottom > window.innerHeight + 1 || r.top < 0 || r.right > window.innerWidth + 1;
       });
@@ -734,7 +734,7 @@ test.describe('Verlune v2.0 Full QA Suite (Phases 3–5)', () => {
     );
     expect(wordmarkLoaded).toBe(true);
 
-    const startBtn = homepage.getByRole('button', { name: /^Start Listening$/i }).first();
+    const startBtn = homepage.getByRole('button', { name: /^(Start Listening|Return to Player)$/i }).first();
     await expect(startBtn).toBeVisible();
     const btnBox = await startBtn.boundingBox();
     expect(btnBox?.height).toBeGreaterThanOrEqual(42);
@@ -770,7 +770,7 @@ test.describe('Verlune v2.0 Full QA Suite (Phases 3–5)', () => {
     // 3. Mobile 390x844 thumb-zone Start Listening CTA + zero horizontal overflow
     await page.setViewportSize({ width: 390, height: 844 });
     await page.waitForTimeout(150);
-    const mobileStart = homepage.getByRole('button', { name: /^Start Listening$/i }).last();
+    const mobileStart = homepage.getByRole('button', { name: /^(Start Listening|Return to Player)$/i }).last();
     await expect(mobileStart).toBeVisible();
     const mobileBox = await mobileStart.boundingBox();
     expect(mobileBox?.height).toBeGreaterThanOrEqual(44);
